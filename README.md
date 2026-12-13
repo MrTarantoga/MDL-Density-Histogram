@@ -9,7 +9,7 @@ This package provides a Cython-accelerated implementation of the **Minimum Descr
 
 ## Features
 - **MDL Principle**: Uses stochastic complexity for model selection
-- **Dynamic Programming**: Efficient O(E²·K_max) optimization (cache parametric complexity computation, speed up)
+- **Dynamic Programming**: O(E²·K_max) optimization with cached parametric complexity
 - **Score of each *K*th bin**: The score of each bin is returned to understand the performance of different properties of the same dataset.
 - **Variable-Width Bins**: Adapts to data density variations
 - **Automatic Bin Count**: No manual parameter tuning required (except maximum bin count to consider $K_{max}$ and data resolution $\epsilon$)
@@ -54,13 +54,44 @@ plt.show()
 ```
 
 ## Parameters
-- `data`: Input array (1D numpy array)
-- `epsilon`: Quantization precision (default: 0.1)
-- `K_max`: Maximum number of bins (default: 10)
+- `data`: One-dimensional numeric iterable or NumPy array containing at least three finite values.
+  Lists and numeric NumPy dtypes such as `float32` and `int64` are converted internally to
+  contiguous `float64` arrays. The input array is not modified.
+- `epsilon`: Finite, positive quantization precision (default: `0.1`).
+- `K_max`: Maximum number of bins; must be at least `2` (default: `10`).
+
+Passing a two-dimensional array, an empty array, fewer than three data points, a non-numeric
+array, or data containing NaN or infinity raises a `ValueError`. An array that cannot be
+converted to numeric values raises `TypeError`.
 
 ## Algorithm Highlights
 - Uses **Ramanujan's factorial approximation** for efficient parametric complexity
-- Cache parameteric complexity to speed up computation
+- Caches parametric complexity to avoid repeated calculations
+- Uses binary search for cumulative sample counts
+
+## Implementation and Optimization Notes
+
+The dynamic-programming recurrence and the MDL equations follow the Kontkanen and Myllymaki
+method described in the paper. Binary search is an implementation optimization, not an
+additional MDL model or a change to the paper's recurrence. It replaces the need to scan all
+data points when a cumulative count `n_e` is required.
+
+The implementation uses the following steps and complexities:
+
+- Input normalization creates a one-dimensional, contiguous `float64` copy.
+- `np.searchsorted` replaces repeated per-bin Boolean masks and `argwhere` calls while
+  quantizing the data.
+- Candidate cut points are generated and deduplicated with NumPy operations.
+- For each candidate cut point `c`, `precompute_n_e` counts the sorted data points satisfying
+  `x < c` with binary search.
+  This is `O(E log N)` for `E` candidates and `N` data points, instead of the direct
+  `O(E * N)` scan.
+- Dynamic programming over cut points and bin counts remains `O(E² * K_max)`.
+- Parametric complexity results are cached by `(n_e, K)`, avoiding repeated parameter
+  complexity calculations for the same pair of values.
+
+These optimizations preserve the same data boundary semantics and MDL results while reducing
+Python and NumPy work in the counting portions of the implementation.
 
 ## Paper Citation
 Kontkanen, P., & Myllymäki, P. (2007).  
@@ -81,9 +112,11 @@ src/
 ```
 
 ## Performance Notes
-- Precomputed parametric complexity using dynamic programming
-- Memory-optimized array operations via NumPy
-- Candidate cut point pruning for reduced search space
+- Quantization uses sorted boundary searches through `np.searchsorted`.
+- Cumulative counts use binary search (`O(E log N)` for `E` cut-point candidates).
+- Parametric complexity uses a cache and dynamic-programming tables.
+- NumPy arrays avoid repeated Python-list and Boolean-mask construction.
+- Candidate cut points are deduplicated and sorted before the DP search.
 
 
 For implementation details, see the [paper](https://proceedings.mlr.press/v2/kontkanen07a/kontkanen07a.pdf) and inline code comments.
